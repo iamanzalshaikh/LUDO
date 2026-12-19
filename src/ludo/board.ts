@@ -25,12 +25,13 @@ export const HOME: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
   [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7], [8, 7]],
 ];
 
-export const YARDS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-  [[1, 2], [4, 2], [1, 4], [4, 4]],
-  [[1, 10], [4, 10], [1, 12], [4, 12]],
-  [[10, 10], [13, 10], [10, 12], [13, 12]],
-  [[10, 2], [13, 2], [10, 4], [13, 4]],
-];
+/** The four resting spots in each yard, evenly spaced around the middle of its box. */
+export const YARDS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = ([[0, 0], [0, 9], [9, 9], [9, 0]] as const).map(([x, y]) => [
+  [x + 1.4, y + 1.4],
+  [x + 3.6, y + 1.4],
+  [x + 1.4, y + 3.6],
+  [x + 3.6, y + 3.6],
+]);
 
 export const SAFE_CELLS = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
 
@@ -54,6 +55,9 @@ export function tokenXY(seat: number, tokenIndex: number, pos: number): { x: num
     const cell = HOME[seat][pos - 51];
     return { x: cell[0], y: cell[1] };
   }
-  const nudge = [[6.7, 6.7], [7.3, 6.7], [6.7, 7.3], [7.3, 7.3]][tokenIndex] ?? [7, 7];
-  return { x: nudge[0], y: nudge[1] };
+  // Finished pawns line up in their own colour's triangle: top, left, bottom, right.
+  // The first one home sits in the middle of the triangle, later ones beside it.
+  const along = 7 + [-0.22, 0.22, -0.66, 0.66][tokenIndex];
+  const [x, y] = [[along, 5.85], [5.85, along], [along, 8.15], [8.15, along]][seat];
+  return { x, y };
 }

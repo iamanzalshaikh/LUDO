@@ -1,8 +1,9 @@
 "use client";
 
-import { Application, Container, Graphics, type Ticker } from "pixi.js";
+import { Application, Container, Graphics, Text, type Ticker } from "pixi.js";
 import { useEffect, useRef } from "react";
-import { HOME, PATH, SAFE_CELLS, START_INDEX, tokenXY } from "@/ludo/board";
+import { HOME, PATH, SAFE_CELLS, START_INDEX, YARDS, tokenXY } from "@/ludo/board";
+import { play, type Sound } from "../../app/lib/sound";
 import { SEAT_HEX } from "./colors";
 
 export type BoardToken = { id: string; seat: number; index: number; pos: number };
@@ -10,37 +11,47 @@ export type BoardToken = { id: string; seat: number; index: number; pos: number 
 const CELL = 40;
 const SIZE = CELL * 15;
 const YARD_CORNERS = [[0, 0], [0, 9], [9, 9], [9, 0]];
-const YARD_SPOTS = [[1, 2], [4, 2], [1, 4], [4, 4]];
 const DONE = 56;
 
 type Point = { x: number; y: number };
 /** One leg of a pawn's journey: where to, how long, how high it arcs and whether it spins. */
-type Leg = Point & { ms: number; lift: number; spin?: boolean; wait?: number; burst?: boolean };
+type Leg = Point & { ms: number; lift: number; spin?: boolean; wait?: number; burst?: boolean; sound?: Sound };
 type Piece = { node: Container; art: Graphics; ring: Graphics; pos: number; seat: number; queue: Leg[]; from: Point; t: number; squash: number };
 type Spark = { g: Graphics; vx: number; vy: number; life: number };
 
-const centre = (seat: number, index: number, pos: number): Point => {
+/** A board point after `turns` quarter turns anticlockwise, then mirrored so pawns travel clockwise. */
+function turned(x: number, y: number, turns: number): Point {
+  for (let i = 0; i < turns; i++) [x, y] = [y, SIZE - x];
+  return { x: SIZE - x, y };
+}
+
+/** Turns that put your yard bottom-left: your start square is just right of it and your home column runs straight up. */
+const turnsFor = (seat: number | null) => (seat === null ? 0 : (6 - seat) % 4);
+
+const centre = (seat: number, index: number, pos: number, turns: number): Point => {
   const { x, y } = tokenXY(seat, index, pos);
-  return { x: (x + 0.5) * CELL, y: (y + 0.5) * CELL };
+  return turned((x + 0.5) * CELL, (y + 0.5) * CELL, turns);
 };
 
 function star(g: Graphics, x: number, y: number, r: number, color: number, alpha = 1) {
   g.star(x, y, 5, r, r * 0.46).fill({ color, alpha });
 }
 
-function drawBoard() {
+function drawBoard(mySeat: number | null) {
+  const turns = turnsFor(mySeat);
   const g = new Graphics();
+  // Stars, arrows and labels sit on top, unrotated, so they stay upright.
+  const marks = new Graphics();
   g.roundRect(0, 0, SIZE, SIZE, 22).fill(0xf4eee1);
   YARD_CORNERS.forEach(([cx, cy], seat) => {
     const x = cx * CELL;
     const y = cy * CELL;
     g.roundRect(x + 4, y + 4, CELL * 6 - 8, CELL * 6 - 8, 22).fill(SEAT_HEX[seat].main);
     g.roundRect(x + 4, y + 4, CELL * 6 - 8, CELL * 6 - 8, 22).stroke({ width: 3, color: SEAT_HEX[seat].dark });
-    g.roundRect(x + 14, y + 12, CELL * 6 - 28, CELL * 2.2, 18).fill({ color: 0xffffff, alpha: 0.12 });
     g.roundRect(x + 34, y + 34, CELL * 6 - 68, CELL * 6 - 68, 20).fill(0xfffaf0).stroke({ width: 3, color: SEAT_HEX[seat].dark, alpha: 0.5 });
-    for (const [sx, sy] of YARD_SPOTS) {
-      const px = (cx + sx + 0.5) * CELL;
-      const py = (cy + sy - (cy === 0 ? 0 : 1) + 0.5) * CELL;
+    for (const [sx, sy] of YARDS[seat]) {
+      const px = (sx + 0.5) * CELL;
+      const py = (sy + 0.5) * CELL;
       g.circle(px, py, 24).fill({ color: SEAT_HEX[seat].main, alpha: 0.16 }).stroke({ width: 3, color: SEAT_HEX[seat].main, alpha: 0.6 });
     }
   });
@@ -49,7 +60,15 @@ function drawBoard() {
     g.roundRect(cx * CELL + 1.5, cy * CELL + 1.5, CELL - 3, CELL - 3, 6)
       .fill(start >= 0 ? SEAT_HEX[start].main : 0xfffdf7)
       .stroke({ width: 1.5, color: 0xcbbf9f });
-    if (SAFE_CELLS.has(cell)) star(g, (cx + 0.5) * CELL, (cy + 0.5) * CELL, 13, start >= 0 ? 0xffffff : 0xb59a5e);
+    const here = turned((cx + 0.5) * CELL, (cy + 0.5) * CELL, turns);
+    if (start >= 0) {
+      // An arrow on each colour's first square, pointing the way its pawns set off.
+      const [nx, ny] = PATH[(cell + 1) % PATH.length];
+      const next = turned((nx + 0.5) * CELL, (ny + 0.5) * CELL, turns);
+      const dx = Math.sign(next.x - here.x);
+      const dy = Math.sign(next.y - here.y);
+      marks.poly([here.x + dx * 14, here.y + dy * 14, here.x - dx * 9 - dy * 12, here.y - dy * 9 + dx * 12, here.x - dx * 9 + dy * 12, here.y - dy * 9 - dx * 12]).fill(0xffffff);
+    } else if (SAFE_CELLS.has(cell)) star(marks, here.x, here.y, 13, 0xb59a5e);
   });
   HOME.forEach((cells, seat) => {
     for (const [cx, cy] of cells.slice(0, 5)) g.roundRect(cx * CELL + 1.5, cy * CELL + 1.5, CELL - 3, CELL - 3, 6).fill(SEAT_HEX[seat].main);
@@ -61,8 +80,24 @@ function drawBoard() {
     g.poly([x1, y1, x2, y2, m, m]).fill(SEAT_HEX[seat].main).stroke({ width: 2, color: 0xf4eee1 });
   });
   g.circle(m, m, 16).fill(0xe8b64c).stroke({ width: 3, color: 0xfff1cc });
-  star(g, m, m, 10, 0xffffff);
-  return g;
+  star(marks, m, m, 10, 0xffffff);
+  g.pivot.set(SIZE / 2);
+  g.position.set(SIZE / 2);
+  g.rotation = (-turns * Math.PI) / 2;
+  const flipped = new Container();
+  flipped.addChild(g);
+  flipped.scale.x = -1;
+  flipped.x = SIZE;
+  const board = new Container();
+  board.addChild(flipped, marks);
+  if (mySeat !== null) {
+    const [cx, cy] = YARD_CORNERS[mySeat];
+    const you = new Text({ text: "YOU", style: { fontSize: 26, fontWeight: "900", fill: SEAT_HEX[mySeat].dark } });
+    you.anchor.set(0.5);
+    you.position.copyFrom(turned((cx + 3) * CELL, (cy + 3) * CELL, turns));
+    board.addChild(you);
+  }
+  return board;
 }
 
 /** A pawn drawn from shapes: base, body, head and a highlight. */
@@ -76,9 +111,9 @@ function drawPawn(seat: number) {
   return g;
 }
 
-type Props = { tokens: BoardToken[]; legal: string[]; turnSeat: number | null; onPick: (id: string) => void };
+type Props = { tokens: BoardToken[]; legal: string[]; turnSeat: number | null; mySeat: number | null; onPick: (id: string) => void };
 
-export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
+export default function PixiBoard({ tokens, legal, turnSeat, mySeat, onPick }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ tokens, legal, turnSeat, onPick });
   const sync = useRef<() => void>(() => undefined);
@@ -100,7 +135,8 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
         app.canvas.style.height = "auto";
         app.canvas.style.display = "block";
         element.appendChild(app.canvas);
-        app.stage.addChild(drawBoard());
+        const turns = turnsFor(mySeat);
+        app.stage.addChild(drawBoard(mySeat));
         const glow = new Graphics();
         const layer = new Container();
         layer.sortableChildren = true;
@@ -133,7 +169,7 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
           }, 0);
 
           latest.current.tokens.forEach((token, order) => {
-            const base = centre(token.seat, token.index, token.pos);
+            const base = centre(token.seat, token.index, token.pos, turns);
             // Pieces sharing a square are fanned out so each stays tappable.
             const key = `${base.x},${base.y}`;
             const stacked = stacks.get(key) ?? 0;
@@ -160,14 +196,14 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
             if (piece.pos !== token.pos) {
               if (token.pos < 0) {
                 // Captured: wait for the attacker to arrive, then fly home spinning.
-                piece.queue = [{ ...target, ms: 620, lift: 130, spin: true, wait: captureDelay }];
+                piece.queue = [{ ...target, ms: 620, lift: 130, spin: true, wait: captureDelay, sound: "capture" }];
               } else if (piece.pos < 0) {
-                piece.queue = [{ ...target, ms: 380, lift: 60, burst: true }];
+                piece.queue = [{ ...target, ms: 380, lift: 60, burst: true, sound: "out" }];
               } else if (token.pos > piece.pos) {
                 const from = piece.pos;
                 piece.queue = Array.from({ length: token.pos - from }, (_, i) => {
                   const last = i === token.pos - from - 1;
-                  return { ...(last ? target : centre(token.seat, token.index, from + i + 1)), ms: 150, lift: 22, burst: last && token.pos === DONE };
+                  return { ...(last ? target : centre(token.seat, token.index, from + i + 1, turns)), ms: 150, lift: 22, burst: last && token.pos === DONE, sound: last && token.pos === DONE ? "home" : "step" };
                 });
               } else {
                 piece.queue = [{ ...target, ms: 300, lift: 30 }];
@@ -179,6 +215,8 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
               piece.node.position.set(target.x, target.y);
             }
 
+            // Finished pawns are smaller, so all four fit in their triangle.
+            piece.node.scale.set(token.pos === DONE ? 0.72 : 1);
             const can = latest.current.legal.includes(token.id);
             piece.ring.visible = can;
             piece.node.eventMode = can ? "static" : "none";
@@ -198,7 +236,9 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
             glow.clear();
             if (seat !== null) {
               const [cx, cy] = YARD_CORNERS[seat];
-              glow.roundRect(cx * CELL + 7, cy * CELL + 7, CELL * 6 - 14, CELL * 6 - 14, 20).stroke({ width: 9, color: 0xfff1cc });
+              const a = turned(cx * CELL, cy * CELL, turns);
+              const b = turned((cx + 6) * CELL, (cy + 6) * CELL, turns);
+              glow.roundRect(Math.min(a.x, b.x) + 7, Math.min(a.y, b.y) + 7, CELL * 6 - 14, CELL * 6 - 14, 20).stroke({ width: 9, color: 0xfff1cc });
             }
           }
           glow.alpha = still ? 0.9 : 0.35 + (Math.sin(clock / 260) + 1) * 0.33;
@@ -225,6 +265,7 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
               piece.from = { x: leg.x, y: leg.y };
               piece.t = 0;
               piece.squash = 1;
+              if (leg.sound) play(leg.sound);
               if (leg.spin || leg.burst) burst(leg, SEAT_HEX[piece.seat].main);
             }
           }
@@ -251,7 +292,9 @@ export default function PixiBoard({ tokens, legal, turnSeat, onPick }: Props) {
       sync.current = () => undefined;
       if (ready) app.destroy(true, { children: true });
     };
-  }, []);
+    // Redrawn only if your seat changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mySeat]);
 
   useEffect(() => {
     sync.current();

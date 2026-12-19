@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
-import { Coins, Crown, Home, LogOut } from "lucide-react";
+import { Coins, Crown, Home, LogOut, Volume2, VolumeX } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import type { BoardToken } from "@/components/game/PixiBoard";
 import { SEAT_HEX } from "@/components/game/colors";
 import { api } from "../../lib/api";
 import { useMatchSocket } from "../../lib/socket";
+import { isMuted, play, setMuted, unlockSound } from "../../lib/sound";
 import { Note, num } from "../../ui/shell";
 
 // PixiJS needs a browser, so both canvases are loaded on the client only.
@@ -75,6 +76,7 @@ function Plaque({ player, match, left }: { player: Player; match: Match; left: n
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-[13px] font-extrabold">{player.seat === match.seat ? "You" : player.display_name}</span>
           <span className="mt-1 flex items-center gap-1" aria-label={`${home} of 4 pawns home`}>
+            {player.removed ? null : <span className="order-last ml-1 text-[10px] font-bold tabular-nums text-sage">{home}/4</span>}
             {player.removed ? (
               <span className="text-[11px] text-sage">Left</span>
             ) : (
@@ -103,6 +105,33 @@ function Confetti() {
       ))}
     </div>
   );
+}
+
+/** A big word over the board when something worth cheering happens. */
+function useMoments(match: Match | undefined) {
+  const [moment, setMoment] = useState<{ key: number; text: string }>();
+  const seen = useRef<Match>(undefined);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = match;
+    if (!match || !before || before.id !== match.id) return;
+    const homes = (m: Match) => m.tokens.filter((t) => t.pos === 56).length;
+    const newRoll = match.last?.kind === "roll" && match.state_version > before.state_version;
+    let text = "";
+    if (homes(match) > homes(before)) text = "🏠 Home!";
+    else if (match.last?.captured && match.state_version > before.state_version) text = "💥 Captured!";
+    else if (newRoll && match.last?.roll === 6 && match.turn_seat === match.last.seat) {
+      text = "🎲 Six!";
+      play("six");
+    }
+    if (text) setMoment({ key: match.state_version, text });
+  }, [match]);
+  useEffect(() => {
+    if (!moment) return;
+    const timer = setTimeout(() => setMoment(undefined), 1300);
+    return () => clearTimeout(timer);
+  }, [moment]);
+  return moment;
 }
 
 export default function MatchScreen() {
@@ -192,6 +221,33 @@ export default function MatchScreen() {
     }
   }
 
+  const moment = useMoments(shown);
+  const [muted, setQuiet] = useState(false);
+  useEffect(() => {
+    setQuiet(isMuted());
+    return unlockSound();
+  }, []);
+
+  const finished = Boolean(shown && shown.phase === "ended");
+  const myTurn = Boolean(shown?.your_turn && !finished);
+  const secondsLeft = shown?.turn_deadline ? Math.ceil((Date.parse(shown.turn_deadline) - Date.parse(shown.server_now) - (now - (shown.received_at ?? now))) / 1000) : 0;
+  const iWon = shown?.players.find((p) => p.rank === 1)?.seat === shown?.seat;
+  useEffect(() => {
+    if (rolling) play("dice");
+    else if (shown) play("land");
+    // Only the start and end of a throw make a sound.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolling]);
+  useEffect(() => {
+    if (myTurn) play("turn");
+  }, [myTurn]);
+  useEffect(() => {
+    if (myTurn && secondsLeft > 0 && secondsLeft <= 5) play("tick");
+  }, [myTurn, secondsLeft]);
+  useEffect(() => {
+    if (finished) play(iWon ? "win" : "lose");
+  }, [finished, iWon]);
+
   const match = shown;
   if (!match) return <p className="pt-20 text-center text-sm text-sage">{query.error?.message ?? "Setting up the table…"}</p>;
 
@@ -215,10 +271,25 @@ export default function MatchScreen() {
           <LogOut className="h-4 w-4" /> Exit
         </Link>
         <p className="font-display text-sm font-semibold text-gold-2">Ludo Royale</p>
-        <p className="panel flex items-center gap-1.5 !rounded-full px-3 py-1.5 text-xs font-extrabold tabular-nums">
-          <Coins className="h-3.5 w-3.5 text-gold" /> {num(pot)}
-        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={muted ? "Turn sound on" : "Turn sound off"}
+            className="panel grid h-9 w-9 place-items-center !rounded-full"
+            onClick={() => {
+              setMuted(!muted);
+              setQuiet(!muted);
+            }}
+          >
+            {muted ? <VolumeX className="h-4 w-4 text-sage" /> : <Volume2 className="h-4 w-4 text-gold" />}
+          </button>
+          <p className="panel flex items-center gap-1.5 !rounded-full px-3 py-1.5 text-xs font-extrabold tabular-nums">
+            <Coins className="h-3.5 w-3.5 text-gold" /> {num(pot)}
+          </p>
+        </div>
       </header>
+
+      <p className="mb-2 text-center text-[11px] font-bold text-sage">First to bring all 4 pawns home wins the pot. You need the exact number to finish.</p>
 
       <div className="mb-3 grid grid-cols-2 gap-2.5">
         {others.map((player) => (
@@ -226,7 +297,16 @@ export default function MatchScreen() {
         ))}
       </div>
 
-      <PixiBoard tokens={match.tokens} legal={mine ? match.legal_token_ids : []} turnSeat={over ? null : match.turn_seat} onPick={(tokenId) => input("move", tokenId)} />
+      <div className="relative">
+        <PixiBoard tokens={match.tokens} legal={mine ? match.legal_token_ids : []} turnSeat={over ? null : match.turn_seat} mySeat={match.seat} onPick={(tokenId) => input("move", tokenId)} />
+        <AnimatePresence>
+          {moment && (
+            <motion.p key={moment.key} initial={{ opacity: 0, scale: 0.3, rotate: -8 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} exit={{ opacity: 0, scale: 1.4 }} transition={{ type: "spring", stiffness: 320, damping: 18 }} className="pointer-events-none absolute inset-0 m-auto h-fit w-fit rounded-3xl border-2 border-gold bg-black/75 px-7 py-3 font-display text-3xl font-extrabold text-gold-2">
+              {moment.text}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
 
       <div className="relative my-3 h-9">
         <AnimatePresence mode="popLayout">
@@ -279,7 +359,7 @@ export default function MatchScreen() {
                 <Crown className={`mx-auto h-16 w-16 ${won ? "text-gold" : "text-sage"}`} />
               </motion.div>
               <p className="gold-text mt-3 font-display text-3xl font-extrabold">{won ? "Victory!" : winner ? "Good game" : "Match over"}</p>
-              <p className="mt-2 text-sm text-sage">{won ? "You took the whole pot." : winner ? `${winner.display_name} won this one.` : "The table was closed."}</p>
+              <p className="mt-2 text-sm text-sage">{!winner ? "The table was closed." : `${won ? "You" : winner.display_name} ${match.tokens.filter((t) => t.seat === winner.seat && t.pos === 56).length === 4 ? "brought all 4 pawns home." : "won: the other player left or ran out of time."}`}</p>
               {prize ? (
                 <p className={`mt-4 flex items-center justify-center gap-2 text-2xl font-extrabold tabular-nums ${won ? "text-gold-2" : "text-sage"}`}>
                   <Coins className="h-6 w-6" /> {won ? "+" : ""}

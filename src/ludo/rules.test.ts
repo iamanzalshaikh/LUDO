@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { YARDS, tokenXY } from "./board";
 import { applyRoll, applyTokenMove, createMatchState, legalTokenIds } from "./rules";
 
 const now = new Date("2026-12-18T12:00:00Z");
@@ -62,5 +63,25 @@ describe("ludo rules", () => {
     expect(ended.finished).toBe(true);
     expect(ended.state.ranks[0]).toMatchObject({ userId: "a", rank: 1 });
     expect(ended.state.ranks[1].rank).toBe(2);
+  });
+});
+
+describe("board layout", () => {
+  it("centres the yard spots in each yard", () => {
+    [[0, 0], [0, 9], [9, 9], [9, 0]].forEach(([x, y], seat) => {
+      const mean = (axis: 0 | 1) => YARDS[seat].reduce((sum, spot) => sum + spot[axis], 0) / 4 + 0.5;
+      expect(mean(0)).toBeCloseTo(x + 3);
+      expect(mean(1)).toBeCloseTo(y + 3);
+    });
+  });
+
+  it("puts finished pawns in their own colour's triangle", () => {
+    const side = (seat: number) => {
+      const { x, y } = tokenXY(seat, 0, 56);
+      const dx = x + 0.5 - 7.5;
+      const dy = y + 0.5 - 7.5;
+      return Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? "top" : "bottom") : dx < 0 ? "left" : "right";
+    };
+    expect([0, 1, 2, 3].map(side)).toEqual(["top", "left", "bottom", "right"]);
   });
 });

@@ -24,3 +24,6 @@ public/art/image.png
 .vercel
 *.tsbuildinfo
 .ui*
+
+# Secrets for the live server: never commit
+production.env
