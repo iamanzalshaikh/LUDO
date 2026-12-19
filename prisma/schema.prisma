@@ -1,0 +1,427 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id              String   @id @db.Uuid
+  playerCode      String   @unique @map("player_code") @db.Char(8)
+  displayName     String   @map("display_name")
+  avatarKey       String   @default("pawn") @map("avatar_key")
+  language        String   @default("en")
+  country         String   @default("IN")
+  status          String   @default("active")
+  notificationPrefs Json   @default("{}") @map("notification_prefs")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  providers    AuthProvider[]
+  sessions     Session[]
+  wallet       Wallet?
+  ledger       WalletLedger[]
+  claims       DailyClaim[]
+  purchases    Purchase[]
+  memberships  Membership[]
+  adRewards    AdReward[]
+  matchPlayers MatchPlayer[]
+  queue        QueueEntry[]
+
+  @@map("users")
+}
+
+model AuthProvider {
+  id          String   @id @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  provider    String
+  providerUid String   @map("provider_uid")
+  passwordHash String? @map("password_hash")
+  linkedAt    DateTime @default(now()) @map("linked_at") @db.Timestamptz(6)
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@unique([provider, providerUid])
+  @@index([userId])
+  @@map("auth_providers")
+}
+
+model Session {
+  id               String    @id @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  deviceId         String    @map("device_id")
+  refreshTokenHash String    @map("refresh_token_hash")
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user             User      @relation(fields: [userId], references: [id])
+
+  @@index([refreshTokenHash])
+  @@index([userId, deviceId])
+  @@map("sessions")
+}
+
+model Wallet {
+  userId    String   @id @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@map("wallets")
+}
+
+model WalletLedger {
+  id             String   @id @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  amount         BigInt
+  reason         String
+  refType        String   @map("ref_type")
+  refId          String   @map("ref_id")
+  idempotencyKey String   @unique @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user           User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("wallet_ledger")
+}
+
+model Config {
+  key       String   @id
+  valueJson Json     @map("value_json")
+  version   Int      @default(1)
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("config")
+}
+
+model Purchase {
+  id            String   @id @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  provider      String
+  providerTxnId String   @map("provider_txn_id")
+  productId     String   @map("product_id")
+  amountMinor   Int      @map("amount_minor")
+  currency      String
+  status        String
+  coinsGranted  BigInt   @default(0) @map("coins_granted")
+  invoiceNumber String   @unique @map("invoice_number")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user          User     @relation(fields: [userId], references: [id])
+
+  @@unique([provider, providerTxnId])
+  @@index([userId, createdAt])
+  @@map("purchases")
+}
+
+model PaymentEvent {
+  id        String   @id @db.Uuid
+  eventId   String   @unique @map("event_id")
+  provider  String
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("payment_events")
+}
+
+model Membership {
+  id               String   @id @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  planId           String   @map("plan_id")
+  startsAt         DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime @map("ends_at") @db.Timestamptz(6)
+  sourcePurchaseId String?  @map("source_purchase_id") @db.Uuid
+  user             User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, endsAt])
+  @@map("memberships")
+}
+
+model DailyClaim {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  claimDay  DateTime @map("claim_day") @db.Date
+  streakDay Int      @map("streak_day")
+  claimedAt DateTime @default(now()) @map("claimed_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, claimDay])
+  @@map("daily_claims")
+}
+
+model Referral {
+  id         String    @id @db.Uuid
+  inviterId  String    @map("inviter_id") @db.Uuid
+  inviteeId  String    @unique @map("invitee_id") @db.Uuid
+  status     String    @default("pending")
+  rewardedAt DateTime? @map("rewarded_at") @db.Timestamptz(6)
+  fraudFlag  Boolean   @default(false) @map("fraud_flag")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("referrals")
+}
+
+model AdReward {
+  id           String   @id @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  networkTxnId String   @unique @map("network_txn_id")
+  coins        BigInt
+  verifiedAt   DateTime @default(now()) @map("verified_at") @db.Timestamptz(6)
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, verifiedAt])
+  @@map("ad_rewards")
+}
+
+model Game {
+  id         String      @id @db.Uuid
+  code       String      @unique
+  name       String
+  minPlayers Int         @map("min_players")
+  maxPlayers Int         @map("max_players")
+  rulesJson  Json        @map("rules_json")
+  enabled    Boolean     @default(true)
+  tables     GameTable[]
+
+  @@map("games")
+}
+
+model GameTable {
+  id             String  @id @db.Uuid
+  gameId         String  @map("game_id") @db.Uuid
+  entryCoins     Int     @map("entry_coins")
+  playerCap      Int     @map("player_cap")
+  payoutRuleJson Json    @map("payout_rule_json")
+  enabled        Boolean @default(true)
+  game           Game    @relation(fields: [gameId], references: [id])
+
+  @@unique([gameId, entryCoins])
+  @@map("game_tables")
+}
+
+model Match {
+  id           String    @id @db.Uuid
+  gameId       String    @map("game_id") @db.Uuid
+  gameTableId  String    @map("game_table_id") @db.Uuid
+  status       String
+  stateVersion Int       @default(0) @map("state_version")
+  stateJson    Json      @default("{}") @map("state_json")
+  startedAt    DateTime? @map("started_at") @db.Timestamptz(6)
+  endedAt      DateTime? @map("ended_at") @db.Timestamptz(6)
+  settledAt    DateTime? @map("settled_at") @db.Timestamptz(6)
+  flagged      Boolean   @default(false)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  players      MatchPlayer[]
+  events       MatchEvent[]
+
+  @@index([status])
+  @@map("matches")
+}
+
+model MatchPlayer {
+  matchId      String  @map("match_id") @db.Uuid
+  userId       String  @map("user_id") @db.Uuid
+  seat         Int
+  finalRank    Int?    @map("final_rank")
+  entryCoins   BigInt  @default(0) @map("entry_coins")
+  payoutCoins  BigInt  @default(0) @map("payout_coins")
+  timeouts     Int     @default(0)
+  match        Match   @relation(fields: [matchId], references: [id])
+  user         User    @relation(fields: [userId], references: [id])
+
+  @@id([matchId, userId])
+  @@unique([matchId, seat])
+  @@index([userId])
+  @@map("match_players")
+}
+
+model MatchEvent {
+  matchId     String   @map("match_id") @db.Uuid
+  seq         Int
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  type        String
+  payloadJson Json     @map("payload_json")
+  serverTime  DateTime @default(now()) @map("server_time") @db.Timestamptz(6)
+  match       Match    @relation(fields: [matchId], references: [id])
+
+  @@id([matchId, seq])
+  @@map("match_events")
+}
+
+model QueueEntry {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  gameId    String   @map("game_id") @db.Uuid
+  tableId   String   @map("table_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  seenAt    DateTime @default(now()) @map("seen_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, gameId])
+  @@index([tableId, createdAt])
+  @@map("match_queue")
+}
+
+model Tournament {
+  id             String    @id @db.Uuid
+  type           String
+  status         String
+  entryCoins     Int       @map("entry_coins")
+  playerCap      Int       @map("player_cap")
+  startsAt       DateTime  @map("starts_at") @db.Timestamptz(6)
+  locksAt        DateTime? @map("locks_at") @db.Timestamptz(6)
+  prizePoolCoins BigInt    @default(0) @map("prize_pool_coins")
+  approvedBy     String?   @map("approved_by") @db.Uuid
+  vipOnly        Boolean   @default(false) @map("vip_only")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  entries        TournamentEntry[]
+
+  @@index([status, startsAt])
+  @@map("tournaments")
+}
+
+model TournamentEntry {
+  id           String     @id @db.Uuid
+  tournamentId String     @map("tournament_id") @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  status       String
+  rank         Int?
+  prizeCoins   BigInt     @default(0) @map("prize_coins")
+  tournament   Tournament @relation(fields: [tournamentId], references: [id])
+
+  @@unique([tournamentId, userId])
+  @@map("tournament_entries")
+}
+
+model Friendship {
+  userLow     String   @map("user_low") @db.Uuid
+  userHigh    String   @map("user_high") @db.Uuid
+  requestedBy String   @map("requested_by") @db.Uuid
+  status      String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([userLow, userHigh])
+  @@map("friendships")
+}
+
+model Block {
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([blockerId, blockedId])
+  @@map("blocks")
+}
+
+model Chat {
+  id        String    @id @db.Uuid
+  type      String
+  userLow   String?   @map("user_low") @db.Uuid
+  userHigh  String?   @map("user_high") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  messages  Message[]
+
+  @@unique([userLow, userHigh])
+  @@map("chats")
+}
+
+model Message {
+  id          String    @id @db.Uuid
+  chatId      String    @map("chat_id") @db.Uuid
+  senderId    String    @map("sender_id") @db.Uuid
+  body        String
+  clientMsgId String?   @map("client_msg_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt      DateTime? @map("read_at") @db.Timestamptz(6)
+  chat        Chat      @relation(fields: [chatId], references: [id])
+
+  @@unique([chatId, clientMsgId])
+  @@index([chatId, createdAt])
+  @@map("messages")
+}
+
+model Report {
+  id           String   @id @db.Uuid
+  reporterId   String   @map("reporter_id") @db.Uuid
+  targetUserId String   @map("target_user_id") @db.Uuid
+  messageId    String?  @map("message_id") @db.Uuid
+  reason       String
+  status       String   @default("open")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@map("reports")
+}
+
+model Notification {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  category  String
+  title     String
+  body      String   @default("")
+  status    String
+  sendAt    DateTime? @map("send_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model AdminUser {
+  id                   String    @id @db.Uuid
+  email                String    @unique
+  passwordHash         String    @map("password_hash")
+  role                 String
+  totpSecretEncrypted  String?   @map("totp_secret_encrypted")
+  totpConfirmedAt      DateTime? @map("totp_confirmed_at") @db.Timestamptz(6)
+  status               String    @default("active")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  sessions             AdminSession[]
+
+  @@map("admin_users")
+}
+
+model AdminSession {
+  id        String    @id @db.Uuid
+  adminId   String    @map("admin_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  admin     AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([adminId])
+  @@map("admin_sessions")
+}
+
+model AuditLog {
+  id         String   @id @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  action     String
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  beforeJson Json?    @map("before_json")
+  afterJson  Json?    @map("after_json")
+  ip         String?
+  prevHash   String   @map("prev_hash")
+  hash       String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model IdempotencyRecord {
+  id           String   @id @db.Uuid
+  userId       String   @default("") @map("user_id")
+  key          String
+  method       String
+  path         String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseJson Json     @map("response_json")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([userId, key, method, path])
+  @@map("idempotency_records")
+}

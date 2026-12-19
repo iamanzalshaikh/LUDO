@@ -1,0 +1,26 @@
+node_modules
+.next
+.prisma
+.env
+.env.local
+.env.*.local
+dist
+coverage
+*.log
+.DS_Store
+.next-*
+
+# APK builds
+android/app/build/
+android/.gradle/
+android/local.properties
+*.apk
+
+# Local only: screenshots and mockups can show personal details
+screenshots/
+src/public/
+public/fix/
+public/art/image.png
+.vercel
+*.tsbuildinfo
+.ui*
