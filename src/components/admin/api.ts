@@ -56,7 +56,7 @@ export async function adminApi<T>(method: string, path: string, body?: unknown, 
   return (await adminFetch(method, path, body, key)).json();
 }
 
-export const useAdminQuery = <T>(path: string) => useQuery({ queryKey: ["admin", path], queryFn: () => adminApi<T>("GET", path) });
+export const useAdminQuery = <T>(path: string, refetchInterval?: number) => useQuery({ queryKey: ["admin", path], queryFn: () => adminApi<T>("GET", path), refetchInterval });
 
 /** A write that refreshes every admin list when it finishes. */
 export function useAdminMutation<V = void>(fn: (value: V) => Promise<unknown>, done?: () => void) {

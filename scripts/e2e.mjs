@@ -202,6 +202,19 @@ await step("admin coin adjustment is idempotent and audited", async () => {
   await ok("GET", "/admin/dashboard", { token: admin.access_token });
 });
 
+await step("a tournament made by admin shows in the app and both sides count who joined", async () => {
+  const made = await ok("POST", "/admin/tournaments", { token: admin.access_token, body: { type: "Sunday Cup", entry_coins: 0, player_cap: 4, starts_at: new Date(Date.now() + 3600e3).toISOString() } });
+  const find = async () => (await ok("GET", "/tournaments", { token: a.access_token })).data.find((t) => t.id === made.id);
+  assert.equal((await find()).type, "Sunday Cup");
+  await ok("POST", `/tournaments/${made.id}/join`, { token: a.access_token, key: "join-count" + run, body: {} });
+  const seen = await find();
+  assert.equal(seen.players, 1);
+  assert.equal(seen.joined, true);
+  const listed = (await ok("GET", "/admin/tournaments", { token: admin.access_token })).data.find((t) => t.id === made.id);
+  assert.equal(listed.players, 1);
+  await ok("POST", `/admin/tournaments/${made.id}/cancel`, { token: admin.access_token, body: {} });
+});
+
 await step("tournament rejoin is charged again and the prize is paid once", async () => {
   const event = await ok("POST", "/admin/tournaments", { token: admin.access_token, body: { entry_coins: 100, player_cap: 4, starts_at: new Date(Date.now() + 3600e3).toISOString() } });
   const start = await balance(a);

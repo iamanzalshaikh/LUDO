@@ -221,6 +221,8 @@ export async function listTournaments(status: string | null, userId?: string) {
     orderBy: { startsAt: "asc" },
     include: { entries: { where: { status: "joined" }, select: { userId: true } } },
   });
+  const order = ["open", "locked", "finished", "approved"];
+  rows.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
   return {
     data: rows.map((row) => ({
       id: row.id,

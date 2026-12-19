@@ -10,7 +10,7 @@ import { PageTitle, Panel, RowButton } from "@/components/admin/parts";
 import { count, dateTime } from "@/components/ui/format";
 import StatusBadge from "@/components/ui/StatusBadge";
 
-type Tournament = { id: string; status: string; entryCoins: number; playerCap: number; startsAt: string; prizePoolCoins: number; vipOnly: boolean };
+type Tournament = { id: string; type: string; players: number; status: string; entryCoins: number; playerCap: number; startsAt: string; prizePoolCoins: number };
 type Entry = { user_id: string; display_name: string; player_code: string };
 
 function Approve({ id, done }: { id: string; done: () => void }) {
@@ -55,18 +55,35 @@ function Approve({ id, done }: { id: string; done: () => void }) {
   );
 }
 
+const title = (type: string) => type.replace(/_/g, " ");
+
+function Players({ id }: { id: string }) {
+  const q = useAdminQuery<{ data: Entry[] }>(`/admin/tournaments/${id}/entries`, 5_000);
+  if (q.data?.data.length === 0) return <p className="text-sm text-slate-500">No one has joined yet.</p>;
+  return (
+    <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+      {q.data?.data.map((entry) => (
+        <li key={entry.user_id} className="font-semibold">
+          {entry.display_name} <span className="font-normal text-slate-400">{entry.player_code}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function Tournaments() {
-  const q = useAdminQuery<{ data: Tournament[] }>("/admin/tournaments");
+  const q = useAdminQuery<{ data: Tournament[] }>("/admin/tournaments", 10_000);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [approving, setApproving] = useState<string | null>(null);
-  const [form, setForm] = useState({ entry_coins: "100", player_cap: "16", starts_at: "", vip_only: false });
+  const [form, setForm] = useState({ name: "", entry_coins: "100", player_cap: "16", starts_at: "" });
   const create = useAdminMutation(
     () =>
       adminApi("POST", "/admin/tournaments", {
+        type: form.name.trim() || undefined,
         entry_coins: Number(form.entry_coins),
         player_cap: Number(form.player_cap),
         starts_at: new Date(form.starts_at).toISOString(),
-        vip_only: form.vip_only,
       }),
     () => setCreating(false),
   );
@@ -74,12 +91,12 @@ export default function Tournaments() {
   const cancel = useAdminMutation<string>((id) => adminApi("POST", `/admin/tournaments/${id}/cancel`, {}));
 
   const columns: ColumnDef<Tournament>[] = [
+    { id: "name", accessorFn: (t) => title(t.type), header: "Name", cell: ({ row }) => <span className="font-semibold capitalize">{title(row.original.type)}</span> },
     { accessorKey: "startsAt", header: "Starts", cell: ({ row }) => <span className="font-semibold">{dateTime(row.original.startsAt)}</span> },
     { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
     { accessorKey: "entryCoins", header: "Entry", cell: ({ row }) => count(row.original.entryCoins) },
-    { accessorKey: "playerCap", header: "Cap" },
+    { accessorKey: "players", header: "Joined", cell: ({ row }) => <RowButton onClick={() => setViewing(row.original.id)}>{row.original.players} / {row.original.playerCap}</RowButton> },
     { accessorKey: "prizePoolCoins", header: "Pool", cell: ({ row }) => count(row.original.prizePoolCoins) },
-    { accessorKey: "vipOnly", header: "VIP", cell: ({ row }) => (row.original.vipOnly ? "Yes" : "—") },
     {
       id: "actions",
       header: "",
@@ -119,6 +136,9 @@ export default function Tournaments() {
             create.mutate();
           }}
         >
+          <Field label="Name">
+            <Input maxLength={30} placeholder="e.g. Sunday Cup" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Entry coins">
               <Input type="number" min={0} required value={form.entry_coins} onChange={(e) => setForm({ ...form, entry_coins: e.target.value })} />
@@ -130,12 +150,12 @@ export default function Tournaments() {
           <Field label="Starts at">
             <Input type="datetime-local" required value={form.starts_at} onChange={(e) => setForm({ ...form, starts_at: e.target.value })} />
           </Field>
-          <label className="flex items-center gap-2 text-sm font-semibold">
-            <input type="checkbox" checked={form.vip_only} onChange={(e) => setForm({ ...form, vip_only: e.target.checked })} /> VIP players only
-          </label>
           <FormError error={create.error} />
           <Submit pending={create.isPending}>Create</Submit>
         </form>
+      </Modal>
+      <Modal open={!!viewing} onClose={() => setViewing(null)} title="Joined players">
+        {viewing && <Players id={viewing} />}
       </Modal>
       <Modal open={!!approving} onClose={() => setApproving(null)} title="Approve results" description="Enter the finishing positions">
         {approving && <Approve id={approving} done={() => setApproving(null)} />}

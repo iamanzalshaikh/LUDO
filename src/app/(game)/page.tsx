@@ -10,6 +10,7 @@ import { Avatar, Note, num, useAction } from "../ui/shell";
 type Me = { display_name: string; player_code: string; balance: number };
 type Streak = { claimable: boolean; next_claim_at: string; streak_day: number; calendar: { day: number; coins: number; claimed: boolean }[] };
 type Inbox = { data: { created_at: string }[] };
+type Events = { data: { id: string; type: string; status: string; entry_coins: number; player_cap: number; players: number; starts_at: string; joined: boolean }[] };
 
 function countdown(until: string, now: number) {
   const s = Math.max(0, Math.floor((Date.parse(until) - now) / 1000));
@@ -27,6 +28,14 @@ export default function Home() {
   const streak = useApi<Streak>("/rewards/streak");
   const inbox = useApi<Inbox>("/notifications", 20_000);
   const action = useAction();
+  const events = useApi<Events>("/tournaments", 10_000);
+  const entry = useAction();
+  const open = events.data?.data.filter((e) => e.status === "open") ?? [];
+  const join = (id: string) =>
+    entry.run(async () => {
+      await api("POST", `/tournaments/${id}/join`, {}, newKey());
+      return "You are in";
+    });
   const [now, setNow] = useState(0);
   const [seen, setSeen] = useState("");
 
@@ -84,6 +93,41 @@ export default function Home() {
           <Play className="h-5 w-5 fill-current" /> Play Now
         </Link>
       </div>
+
+      {open.length > 0 && (
+        <div>
+          <div className="mb-2 mt-5 flex items-center justify-between">
+            <h2 className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold">Tournaments</h2>
+            <Link href="/events" className="text-xs font-bold text-gold-2">
+              See all ({open.length})
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {open.slice(0, 2).map((e) => (
+              <div key={e.id} className="panel flex items-center gap-3 p-3">
+                <Trophy className="h-6 w-6 shrink-0 text-gold" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-extrabold capitalize">{e.type.replace(/_/g, " ")}</p>
+                  <p className="text-[11px] text-sage">
+                    {e.players}/{e.player_cap} joined · Entry {num(e.entry_coins)}
+                  </p>
+                  <p className="text-[11px] text-sage">{new Date(e.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</p>
+                </div>
+                {e.joined ? (
+                  <Link href="/events" className="btn-line !min-h-10 shrink-0 px-4">
+                    <Check className="h-4 w-4" /> Joined
+                  </Link>
+                ) : (
+                  <button type="button" className="btn-gold !min-h-10 shrink-0 px-5" disabled={entry.busy || e.players >= e.player_cap} onClick={() => join(e.id)}>
+                    {e.players >= e.player_cap ? "Full" : "Join"}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <Note text={entry.note} />
+        </div>
+      )}
 
       <div>
         <h2 className="mb-2 mt-5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold">Daily bonus</h2>

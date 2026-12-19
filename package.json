@@ -8,6 +8,7 @@
     "start": "node --import tsx server.ts --prod",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
+    "admin:create": "tsx scripts/create-admin.ts",
     "db:guards": "prisma db execute --file prisma/sql/append-only.sql",
     "test": "vitest run",
     "postinstall": "prisma generate",
